@@ -14,6 +14,7 @@ Consultas implementadas:
     Q4 - Top 20 contribuyentes (usuarios mas activos del periodo)
     Q5 - Distribucion por familia de proyecto Wikimedia
     Q6 - Cobertura del enriquecimiento estatico
+    Q7 - Distribucion geografica de eventos (por pais)
 
 Las consultas son "complejas" segun el brief porque usan:
 - JOIN entre dato operativo y dataset estatico
@@ -271,6 +272,34 @@ def q5_project_family_dist(raw: DataFrame, wikis: DataFrame) -> DataFrame:
     )
 
 
+def q7_country_distribution(raw: DataFrame, wikis: DataFrame) -> DataFrame:
+    """Q7 - Distribucion de eventos por pais.
+
+    Usa el dataset estatico para agrupar la actividad por pais. Excluye los
+    proyectos globales/multilingues (commonswiki, wikidatawiki, etc.) y los
+    wikis sin catalogar, porque no tienen un pais identificable. Sirve para
+    el mapa choropleth y para entender de donde viene la edicion.
+    """
+    enriched = raw.join(wikis, on="wiki", how="left")
+    return (
+        enriched.filter(F.col("country").isNotNull())
+        .filter(F.col("country") != F.lit("Global"))
+        .filter(F.col("country") != F.lit("unknown"))
+        .groupBy("country")
+        .agg(
+            F.count(F.lit(1)).alias("events"),
+            F.countDistinct(F.col("wiki")).alias("wikis"),
+            F.countDistinct(F.col("user_name")).alias("usuarios"),
+            F.sum(F.when(F.col("bot") == F.lit(True), 1).otherwise(0)).alias("bot_events"),
+        )
+        .withColumn(
+            "bot_pct",
+            F.round(F.col("bot_events") * 100.0 / F.col("events"), 1),
+        )
+        .orderBy(F.col("events").desc())
+    )
+
+
 def q6_enrichment_coverage(raw: DataFrame, wikis: DataFrame) -> DataFrame:
     """Q6 - Cobertura del enriquecimiento.
 
@@ -367,6 +396,13 @@ def main() -> int:
         q6 = q6_enrichment_coverage(raw, wikis).cache()
         show_summary(q6, 5)
         write_csv(q6, "q6_enrichment_coverage")
+
+        # ------------------------------- Q7 -------------------------------
+        print_section("Q7 - Distribucion geografica de eventos (por pais)")
+        q7 = q7_country_distribution(raw, wikis).cache()
+        show_summary(q7, 30)
+        print(f"  Total paises representados: {q7.count()}")
+        write_csv(q7, "q7_country_distribution")
 
         print()
         print("=" * 72)

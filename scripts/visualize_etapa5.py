@@ -166,6 +166,79 @@ def chart_q5(df: pd.DataFrame, out: str) -> None:
     print(f"  {out}")
 
 
+def chart_q7(df: pd.DataFrame, out: str) -> None:
+    """Mapa choropleth con plotly + kaleido.
+
+    Acepta nombres de pais en ingles (locationmode='country names'). Para
+    paises combinados como 'India/Bangladesh' los dividimos en dos filas
+    repartiendo eventos a la mitad. Si plotly o kaleido no estan instalados,
+    avisa y sale sin error.
+    """
+    try:
+        import plotly.express as px  # type: ignore
+    except ImportError:
+        print(f"  {out} OMITIDO: instala plotly y kaleido con 'python3 -m pip install --user plotly kaleido'")
+        return
+
+    df = df.copy()
+
+    # Separa pares "India/Bangladesh" en dos filas
+    rows_to_split = df[df["country"].str.contains("/", na=False)]
+    if not rows_to_split.empty:
+        new_rows = []
+        for _, r in rows_to_split.iterrows():
+            parts = [p.strip() for p in r["country"].split("/")]
+            share = len(parts)
+            for p in parts:
+                new_rows.append({
+                    "country": p,
+                    "events": r["events"] / share,
+                    "wikis": r["wikis"],
+                    "usuarios": r["usuarios"],
+                    "bot_events": r["bot_events"] / share,
+                    "bot_pct": r["bot_pct"],
+                })
+        df = pd.concat([
+            df[~df["country"].str.contains("/", na=False)],
+            pd.DataFrame(new_rows),
+        ], ignore_index=True)
+        df = df.groupby("country", as_index=False).agg(
+            events=("events", "sum"),
+            wikis=("wikis", "sum"),
+            usuarios=("usuarios", "sum"),
+            bot_events=("bot_events", "sum"),
+            bot_pct=("bot_pct", "mean"),
+        )
+
+    # Pequenas correcciones de nombres para que plotly los reconozca
+    df["country"] = df["country"].replace({
+        "Korea": "South Korea",
+        "Czechia": "Czech Republic",
+    })
+
+    fig = px.choropleth(
+        df,
+        locations="country",
+        locationmode="country names",
+        color="events",
+        color_continuous_scale="Reds",
+        title="Q7 - Distribucion de eventos por pais",
+        labels={"events": "Eventos"},
+        hover_data={"events": True, "wikis": True, "usuarios": True, "bot_pct": ":.1f"},
+    )
+    fig.update_geos(showcountries=True, countrycolor="#888", projection_type="natural earth")
+    fig.update_layout(margin=dict(l=10, r=10, t=60, b=10), width=1200, height=700)
+
+    try:
+        fig.write_image(out, width=1200, height=700)
+        print(f"  {out}")
+    except Exception as exc:
+        # Si kaleido no esta, guardamos al menos el HTML interactivo
+        html_out = out.replace(".png", ".html")
+        fig.write_html(html_out)
+        print(f"  {html_out} (PNG fallo: {exc}. Instala kaleido para PNG.)")
+
+
 def chart_q6(df: pd.DataFrame, out: str) -> None:
     df = df.copy()
     colors = {"enriched": "#55a868", "unmapped": "#c44e52"}
@@ -197,6 +270,7 @@ def main() -> int:
     chart_q4(load_query("q4_top_contribuyentes"), os.path.join(OUTPUT_DIR, "q4_top_users.png"))
     chart_q5(load_query("q5_project_family_dist"), os.path.join(OUTPUT_DIR, "q5_project_family.png"))
     chart_q6(load_query("q6_enrichment_coverage"), os.path.join(OUTPUT_DIR, "q6_coverage.png"))
+    chart_q7(load_query("q7_country_distribution"), os.path.join(OUTPUT_DIR, "q7_map_countries.png"))
     print(f"\nListo. Graficas en {OUTPUT_DIR}/")
     return 0
 
