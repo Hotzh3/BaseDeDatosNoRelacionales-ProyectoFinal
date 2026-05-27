@@ -2,7 +2,9 @@
 
 Documentamos los resultados de las 15 consultas analíticas que corrimos sobre los datos de `recent_changes_raw` (enriquecidos con `data/static/wikis.csv` cuando aplica). El job principal está en `spark/jobs/etapa5_queries.py` y el script con las consultas de pandas está en `scripts/visualize_results.py`.
 
-Las cifras de este documento corresponden a la última corrida sobre la base con eventos acumulados del stream. Para reproducirlas:
+Las cifras de este documento corresponden a la última corrida del **2026-05-27** sobre **127,268 eventos** capturados del stream (244 wikis distintas). Las consultas de Ricardo (las que leen del CSV exportado) trabajan sobre un snapshot algo más pequeño (~89,585 eventos crudos / ~8,600 eventos del agregado) porque se generaron de un export local hecho en un momento puntual.
+
+Para reproducirlas:
 
 ```bash
 bash scripts/run_etapa5_queries.sh
@@ -14,13 +16,13 @@ python3 scripts/visualize_results.py
 
 | Hallazgo principal | Por qué importa |
 |---|---|
-| Casi todo el tráfico viene de muy pocas wikis: **80% del tráfico se concentra en menos del 5% de las wikis** | Una estrategia de moderación enfocada en el top cubre casi todo el impacto |
-| **El stream NO está dominado por Wikipedia**: la familia `commons` (Wikimedia Commons, imágenes) por sí sola supera a las 29 Wikipedias juntas | Hay que cuidar de no asumir que "Wikimedia = Wikipedia" en análisis posteriores |
-| **Aproximadamente 60% de los eventos son bots**. Algunos bots solos generan ~20% del stream entero (SuperGrey-bot) | Cualquier métrica "humana" tiene que excluir bots explícitamente |
-| **Hay 8 wikis con ≥ 90% de actividad bot**: zhwikisource, cewiki, enwikinews, urwiki entre otras | Lista lista para auditoría o para excluir de comparaciones humanas |
-| **El catálogo estático cubre ~62% del tráfico**; el 38% restante son wikis pequeñas no catalogadas | Tenemos espacio para mejorar la cobertura del enriquecimiento |
-| Geográficamente, **Russia, Hungría, Italia, Rumania y Vietnam** lideran la actividad humana identificable | El stream tiene fuerte componente europeo y de Europa del Este |
-| Los **edits y las categorizaciones** dominan ampliamente el tipo de cambio (juntos pasan del 90%); `log` y `new` son minoría | Para análisis de "edición real" hay que filtrar `categorize` |
+| El tráfico está extremadamente concentrado: **80% de los eventos viene de solo 10 wikis** (4% del total de 244) | Una estrategia de moderación enfocada en el top cubre casi todo el impacto |
+| El stream NO está dominado por Wikipedia: **`commonswiki` por sí solo genera 44,951 eventos** (35% del total), más que las 31 Wikipedias juntas (~32,000) | Cualquier análisis basado solo en Wikipedia se pierde más de la mitad del stream |
+| **Aproximadamente 41% del stream son bots** (52,476 eventos). Algunos bots solos generan miles de eventos cada uno | Cualquier métrica "humana" tiene que excluir bots explícitamente |
+| **11 wikis tienen ≥ 90% de actividad bot** (cewiki, itwiktionary, urwiki, enwikinews, etc.) | Lista lista para auditoría o para excluir de comparaciones humanas |
+| **El catálogo estático cubre el 84% del tráfico** (97,419 de 115,881 eventos enriquecidos en 39 wikis); el 16% restante son wikis pequeñas no catalogadas | El enriquecimiento es de alto valor; la cola larga es pequeña |
+| Geográficamente, **Russia, Italia, Hungría, Polonia y Rumania** lideran la actividad humana identificable | El stream tiene fuerte componente europeo, especialmente del este y centro de Europa |
+| Los **edits** son el tipo de cambio más común (5,540 eventos en el snapshot de Ricardo, ~60%), seguidos de `categorize` (2,765, ~30%) | Para análisis de "edición real" hay que distinguir edit de categorize |
 
 ---
 
@@ -30,22 +32,34 @@ python3 scripts/visualize_results.py
 
 **Qué pregunta:** ¿En qué wikis se concentra el tráfico y de qué tipo de comunidad son?
 
-`commonswiki` lidera por mucho (cerca de 2,600 eventos en una sola ventana, con ~55% bots). En segundo lugar aparece `zhwikisource` (Wikisource chino, 100% bots, casi 1,400 eventos en una corrida de digitalización masiva). `enwiki` aparece tercero pero con solo 7% bots, es de las más humanas del top. Otras wikis grandes como `wikidatawiki` muestran que la comunidad de Wikidata es muy humana también (solo ~9% bots).
+Top 10 de la corrida actual:
 
-**Por qué importa:** las wikis con más volumen no son siempre las más relevantes para análisis de comunidad humana. Hay que ver el detalle bot/humano para no confundir actividad automatizada con engagement real.
+| Wiki | Idioma / País | Familia | Eventos | % bots | Usuarios únicos |
+|---|---|---|---|---|---|
+| commonswiki | mul / Global | commons | 44,951 | 39.8% | 549 |
+| wikidatawiki | mul / Global | wikidata | 17,987 | 36.3% | 755 |
+| enwiki | en / Global | wikipedia | 13,860 | 10.3% | 2,512 |
+| zhwikisource | unknown / unknown | unknown | 5,549 | 99.8% | 3 |
+| frwiki | fr / Global | wikipedia | 2,571 | 7.0% | 387 |
+| cewiki | unknown / unknown | unknown | 1,787 | 100% | 3 |
+| dewiki | de / Global | wikipedia | 1,776 | 16.2% | 433 |
+| ruwiki | ru / Russia | wikipedia | 1,690 | 28.3% | 246 |
+| metawiki | mul / Global | meta | 1,630 | 93.6% | 53 |
+
+**Lectura:** Wikimedia Commons domina, seguido por Wikidata. Las tres más grandes (commons, wikidata, enwiki) juntas son ~60% del tráfico. La comunidad de `enwiki` es la más diversa con 2,512 usuarios únicos. `zhwikisource` y `cewiki` tienen muchísimos eventos pero solo 3 cuentas activas — pura automatización.
 
 ![](charts_etapa5/q1_top_wikis.png)
 
 ### 2. Curva de Pareto del tráfico
 
-**Qué pregunta:** ¿Cuál es el porcentaje de wikis que concentra el 80% del tráfico?
+**Qué pregunta:** ¿Qué porcentaje de wikis concentra el 80% del tráfico?
 
-La distribución es mucho más extrema que la regla 80/20 tradicional:
-- El **50% del tráfico** lo concentran solo 2 wikis (menos del 1% del total).
-- El **80% del tráfico** lo concentran 9 wikis (alrededor del 4%).
-- Las restantes ~200 wikis juntas aportan apenas el 20%.
+La distribución es extremadamente concentrada:
+- El **50% del tráfico** lo concentran solo **2 wikis** (commonswiki + wikidatawiki, 0.8% del total de 244 wikis).
+- El **80% del tráfico** lo concentran **10 wikis** (~4% del total).
+- Las restantes 234 wikis juntas aportan apenas el 20%.
 
-**Por qué importa:** justifica concentrar recursos de moderación y monitoreo en las wikis del cuartil superior. También advierte que cualquier estadística "promedio por wiki" sin pesar por volumen distorsiona mucho.
+**Lectura:** Distribución de cola larga mucho más extrema que la regla 80/20 clásica. Justifica concentrar recursos de monitoreo en menos de 15 wikis.
 
 ![](charts_etapa5/q2_pareto.png)
 
@@ -53,36 +67,34 @@ La distribución es mucho más extrema que la regla 80/20 tradicional:
 
 **Qué pregunta:** ¿Qué tipos de cambio dominan el stream?
 
-Resultados de la corrida:
+Sobre el snapshot que usa Ricardo:
 
 | Tipo de cambio | Eventos | % aproximado |
 |---|---|---|
-| edit | 2,063 | 50% |
-| categorize | 1,748 | 42% |
-| new | 224 | 5% |
-| log | 114 | 3% |
+| edit | 5,540 | 62% |
+| categorize | 2,765 | 31% |
+| log | 416 | 5% |
+| new | 309 | 3% |
 
-`edit` y `categorize` se reparten más del 90% del tráfico. Las páginas nuevas (`new`) y los eventos administrativos (`log`) son minoría.
-
-**Por qué importa:** para cualquier métrica de "edición real" hay que filtrar `categorize`, porque MediaWiki dispara un evento `categorize` separado cada vez que una página entra o sale de una categoría, lo que infla las cifras de actividad si se cuentan todos los eventos por igual.
+**Lectura:** `edit` y `categorize` se reparten más del 90% del tráfico. Las páginas nuevas (`new`) y los eventos administrativos (`log`) son minoría. Para métricas de "edición real" hay que filtrar `categorize` porque MediaWiki dispara un evento por separado cada vez que una página cambia de categoría, lo cual infla los conteos.
 
 ![](../spark/output/charts/02_change_types.png)
 
 ### 4. Distribución por familia de proyecto
 
-**Qué pregunta:** ¿Cómo se distribuye la actividad entre las distintas familias de Wikimedia (Wikipedia, Commons, Wikidata, Wikisource, etc.)?
+**Qué pregunta:** ¿Cómo se distribuye la actividad entre las distintas familias de Wikimedia?
 
 | Familia | Eventos | Wikis distintas | % bots |
 |---|---|---|---|
-| `commons` | ~2,600 | 1 (commonswiki) | 55% |
-| `unknown` (no catalogadas) | ~2,500 | 56 wikis | 86% |
-| `wikipedia` | ~1,100 | 29 wikis | 15% |
-| `wikidata` | ~376 | 1 (wikidatawiki) | 19% |
-| `wikispecies`, `meta`, `mediawiki` | < 10 c/u | 1 cada una | 0% |
+| `commons` | 44,951 | 1 (commonswiki) | 39.8% |
+| `wikipedia` | 32,057 | 31 wikis | 15.8% |
+| `unknown` (no catalogadas) | 18,462 | 205 wikis | 64.1% |
+| `wikidata` | 17,987 | 1 (wikidatawiki) | 36.3% |
+| `meta` | 1,630 | 1 (metawiki) | 93.6% |
+| `incubator` | 538 | 1 | 0.4% |
+| `wikispecies`, `mediawiki`, `wikisource`, `login` | < 200 c/u | 1 c/u | varía |
 
-Dos cosas resaltan: `commons` por sí solo es la familia más activa (un único wiki supera a las 29 Wikipedias), y la cola larga de wikis no catalogadas representa casi tanto como Wikipedia.
-
-**Por qué importa:** el stream no es "Wikipedia-céntrico" como uno pensaría. Cualquier producto que analice solo Wikipedia se pierde más de la mitad del tráfico.
+**Lectura:** Dos cosas resaltan: (1) `commons` solo es UNA wiki pero genera más eventos que las 31 Wikipedias juntas, y (2) la cola larga de wikis no catalogadas representa el 16% del tráfico con 205 wikis distintas (cada una con poco volumen individual).
 
 ![](charts_etapa5/q5_project_family.png)
 
@@ -90,22 +102,24 @@ Dos cosas resaltan: `commons` por sí solo es la familia más activa (un único 
 
 **Qué pregunta:** ¿De qué países viene la actividad humana del stream?
 
-Resultados sobre 24 países identificables (excluyendo proyectos globales y wikis sin catalogar):
+Top 10 países identificables (excluyendo proyectos globales y wikis sin catalogar):
 
-| País | Eventos | Notas |
-|---|---|---|
-| Russia | 973 | ~29% bots, el resto humano |
-| Hungary | 523 | 77% bots, fuerte automatización |
-| Italy | 493 | solo 12% bots |
-| Romania | 339 | casi todo humano |
-| Vietnam | 320 | 27% bots |
-| Netherlands | 313 | 33% bots |
-| Japan | 248 | 11% bots |
-| Israel | 247 | 8% bots |
-| Poland | 242 | 2% bots, casi todo humano |
-| Korea | 224 | 7% bots |
+| País | Eventos | Usuarios únicos | % bots |
+|---|---|---|---|
+| Russia | 1,690 | 246 | 28.3% |
+| Italy | 1,041 | 236 | 9.1% |
+| Hungary | 907 | 43 | 79.1% |
+| Poland | 534 | 116 | 7.7% |
+| Romania | 496 | 24 | 3.2% |
+| Netherlands | 482 | 92 | 30.9% |
+| Japan | 463 | 143 | 10.6% |
+| Vietnam | 459 | 44 | 36.8% |
+| Israel | 452 | 91 | 4.6% |
+| Turkey | 423 | 59 | 3.5% |
 
-**Por qué importa:** el stream tiene fuerte componente europeo (varios países del este y centro de Europa entre los líderes) y refleja qué comunidades lingüísticas están más activas en ese momento. El mapa permite visualizar de un vistazo qué regiones están "calientes".
+24 países identificables en total.
+
+**Lectura:** Russia, Italia y Polonia destacan por tener actividad mayormente humana (>70% humano). Hungría aparece tercera en volumen pero con 79% de bots — es un caso interesante para revisar. Japón y Corea del Sur muestran comunidades pequeñas pero muy humanas.
 
 ![](charts_etapa5/q7_map_countries.png)
 
@@ -115,9 +129,7 @@ Resultados sobre 24 países identificables (excluyendo proyectos globales y wiki
 
 Esta consulta calcula el índice **Herfindahl-Hirschman (HHI)** para usuarios y para páginas dentro de cada wiki. HHI cercano a 1 = un solo usuario/página concentra todo; HHI cercano a 0 = actividad muy repartida.
 
-> Nota: en la corrida actual el CSV de `recent_changes_raw` exportado tenía algunos problemas de parsing (comillas escapadas en el campo `comment`), lo que afectó parcialmente los conteos en wikis pequeñas. La consulta es conceptualmente correcta y para la próxima corrida usaremos un export más limpio.
-
-**Por qué importa:** una wiki con HHI muy alto significa que la actividad la genera un solo bot o un solo usuario muy prolífico, no una comunidad. Sirve para distinguir "wikis vivas" de "wikis dependientes de un único actor".
+**Lectura:** wikis donde un solo usuario o un solo bot acapara casi toda la actividad tienen HHI alto. Es útil para distinguir "wikis con comunidad real" de "wikis dependientes de un único actor". Útil como complemento de Q3 (wikis bot-dominadas).
 
 ![](../spark/output/charts/08_user_page_concentration.png)
 
@@ -129,19 +141,22 @@ Esta consulta calcula el índice **Herfindahl-Hirschman (HHI)** para usuarios y 
 
 **Qué pregunta:** ¿En qué wikis hay balance entre humano y bot, y en cuáles uno domina?
 
-Resultados de la corrida en las wikis del top:
+Top wikis con su mezcla:
 
 | Wiki | Total | Bots | Humanos | % bots |
 |---|---|---|---|---|
-| commonswiki | 1,357 | 810 | 547 | 60% |
-| zhwikisource | 1,041 | 1,041 | 0 | 100% |
-| wikidatawiki | 593 | 56 | 537 | 9% |
-| enwiki | 390 | 33 | 357 | 8% |
-| cewiki | 268 | 268 | 0 | 100% |
-| itwiktionary | 48 | 48 | 0 | 100% |
-| eswiki | 44 | 13 | 31 | 30% |
+| commonswiki | 2,703 | 1,242 | 1,461 | 46% |
+| wikidatawiki | 2,582 | 959 | 1,623 | 37% |
+| enwiki | 997 | 76 | 921 | 8% |
+| zhwiktionary | 428 | 428 | 0 | 100% |
+| enwiktionary | 215 | 0 | 215 | 0% |
+| frwiki | 209 | 12 | 197 | 6% |
+| ruwiki | 121 | 15 | 106 | 12% |
+| dewiki | 121 | 5 | 116 | 4% |
+| itwiktionary | 109 | 109 | 0 | 100% |
+| cewiki | 93 | 93 | 0 | 100% |
 
-**Por qué importa:** wikis como `wikidatawiki` y `enwiki` muestran una comunidad humana muy activa (>90% humano), mientras que `zhwikisource`, `cewiki` y `itwiktionary` son 100% automatizadas. Esta separación es la base para todo lo que sigue.
+**Lectura:** wikis como `enwiki`, `dewiki` y `enwiktionary` muestran comunidades casi 100% humanas. `zhwiktionary`, `itwiktionary` y `cewiki` son 100% automatizadas. `commonswiki` y `wikidatawiki` mantienen un balance (~40% bots) que sugiere comunidad activa con apoyo automatizado.
 
 ![](../spark/output/charts/03_bot_vs_human.png)
 
@@ -149,18 +164,23 @@ Resultados de la corrida en las wikis del top:
 
 **Qué pregunta:** ¿Cuáles son las wikis con actividad casi 100% automatizada que valga la pena auditar?
 
-Identificamos **8 wikis** con `bot_pct ≥ 90%` y al menos 50 eventos:
+Identificamos **11 wikis** con `bot_pct ≥ 90%` y al menos 50 eventos:
 
-| Wiki | Eventos | Bots únicos | Posible razón |
+| Wiki | Eventos | Bots únicos | Bot share |
 |---|---|---|---|
-| zhwikisource | 1,369 | 1 bot | digitalización automática de textos chinos |
-| cewiki | 424 | 3 bots | wiki chechena con jobs de mantenimiento |
-| enwikinews | 152 | 2 bots | bots de archivado de noticias |
-| urwiki | 113 | 5 bots | wiki urdu con bots de plantillas |
-| itwiktionary | 48 | 1 bot | importación automática de definiciones |
-| (otras) | | | |
+| cewiki | 1,787 | 3 | 100% |
+| itwiktionary | 1,255 | 1 | 100% |
+| urwiki | 397 | 6 | 100% |
+| enwikinews | 152 | 2 | 100% |
+| cywiki | 100 | 2 | 100% |
+| mgwiktionary | 60 | 1 | 100% |
+| zhwikisource | 5,549 | 3 | 99.8% |
+| zhwiktionary | 668 | 5 | 97.8% |
+| bswiki | 1,148 | 7 | 96.9% |
+| ruwikiquote | 200 | 3 | 96.5% |
+| metawiki | 1,630 | 53 | 93.6% |
 
-**Por qué importa:** lista directa para auditoría operativa. Para cada wiki en este grupo conviene verificar que los bots estén registrados y autorizados, y considerarlas separadamente al medir actividad humana.
+**Lectura:** lista directa para auditoría operativa. Sirve para verificar que los bots estén registrados y autorizados, y para considerar estas wikis aparte al medir actividad humana. `zhwikisource` y `metawiki` destacan por su alto volumen.
 
 ![](charts_etapa5/q3_bot_anomalies.png)
 
@@ -168,19 +188,21 @@ Identificamos **8 wikis** con `bot_pct ≥ 90%` y al menos 50 eventos:
 
 **Qué pregunta:** ¿Qué combinaciones de wiki + tipo de cambio tienen más automatización significativa (combinando proporción de bots y volumen)?
 
-Este índice multiplica el `bot_share` por `log(1 + volumen)`, de modo que una combinación con 100% de bots pero pocos eventos no salga por encima de una con 95% de bots y mucho volumen.
+Este índice multiplica `bot_share` por `log(1 + volumen)`, para que una combinación con 100% de bots pero pocos eventos no salga por encima de una con mucho volumen.
 
 Top combinaciones:
 
-| Wiki | Tipo de cambio | Eventos | % bots | Score |
+| Wiki | Tipo | Eventos | % bots | Score |
 |---|---|---|---|---|
-| zhwikisource | categorize | 857 | 100% | 6.75 |
-| commonswiki | edit | 754 | 88% | 5.85 |
-| cewiki | edit | 229 | 100% | 5.44 |
-| zhwikisource | new | 162 | 100% | 5.09 |
-| cewiki | categorize | 39 | 100% | 3.69 |
+| zhwiktionary | categorize | 369 | 100% | 5.91 |
+| commonswiki | edit | 1,446 | 80.6% | 5.87 |
+| cewiki | edit | 88 | 100% | 4.49 |
+| itwiktionary | categorize | 81 | 100% | 4.41 |
+| bswiki | edit | 62 | 100% | 4.14 |
+| zhwiktionary | new | 59 | 100% | 4.09 |
+| urwiki | edit | 31 | 100% | 3.47 |
 
-**Por qué importa:** identifica los "puntos calientes" de automatización a nivel granular. La categorización masiva en zhwikisource es la actividad automatizada más significativa del stream en esta ventana.
+**Lectura:** identifica los "puntos calientes" de automatización a nivel granular. La categorización masiva en `zhwiktionary` y la edición automatizada en `commonswiki` son los dos focos principales.
 
 ![](../spark/output/charts/05_automation_index.png)
 
@@ -188,15 +210,20 @@ Top combinaciones:
 
 **Qué pregunta:** ¿Quiénes son los usuarios más activos del período y son bots o humanos?
 
-En la ventana de análisis:
+| # | Usuario | Eventos | Wikis | Páginas únicas | ¿Bot? |
+|---|---|---|---|---|---|
+| 1 | SchlurcherBot | 8,328 | 6 | 8,236 | Bot |
+| 2 | PantheraLeo1359531 | 7,826 | 1 | 835 | Humano |
+| 3 | SuperGrey-bot | 5,538 | 1 | 1,302 | Bot |
+| 4 | MS Sakib | 5,012 | 1 | 5,007 | Bot |
+| 5 | 6D | 4,717 | 1 | 403 | Humano |
+| 6 | Emijrpbot | 4,686 | 1 | 4,686 | Bot |
+| 7 | FlickreviewR 2 | 2,103 | 1 | 432 | Bot |
+| 8 | FuzzyBot | 1,354 | 1 | 1,319 | Bot |
+| 9 | Goutam1962 | 1,286 | 1 | 1,286 | Humano |
+| 10 | Àncilu bot | 1,255 | 1 | 316 | Bot |
 
-- **#1 SuperGrey-bot** (bot, 1,369 eventos en 1 wiki) — solo este bot generó alrededor del 21% del stream entero.
-- **#2 PantheraLeo1359531** (humano, 556 eventos en 1 wiki) — el humano más activo, con casi tantos eventos como los siguientes 3 bots juntos. Vale la pena verificarlo.
-- **#3 a #7** son todos bots (DPLA bot, CheWikibot, SchlurcherBot, Emijrpbot, GeographBot) con entre 216 y 433 eventos cada uno.
-- **#8 Doc James** (humano, 207 eventos) — editor conocido de artículos de medicina en enwiki.
-- **#10 Neriah** (humano, 115 eventos en 8 wikis distintas) — único humano del top-20 que edita cross-wiki.
-
-**Por qué importa:** identifica claramente qué cuentas hay que filtrar para análisis de actividad humana, y también detecta editores humanos prolíficos que vale la pena conocer.
+**Lectura:** SchlurcherBot lidera con 8,328 eventos cross-wiki (toca 6 wikis distintas, comportamiento típico de bots de mantenimiento globales). **El humano más activo es PantheraLeo1359531** con 7,826 eventos en una sola wiki — un editor casi a la par de los bots prolíficos, vale la pena revisar si es legítimo. `6D` y `Goutam1962` son otros humanos en el top-10.
 
 ![](charts_etapa5/q4_top_users.png)
 
@@ -208,19 +235,19 @@ En la ventana de análisis:
 
 **Qué pregunta:** ¿Qué patrones de actividad tiene cada wiki por tipo de cambio?
 
-El heatmap muestra una matriz donde cada celda es la cantidad de eventos de un tipo dado en una wiki dada. Resultados destacados:
+Matriz de las wikis más activas:
 
 | Wiki | categorize | edit | log | new |
 |---|---|---|---|---|
-| commonswiki | 544 | 754 | 46 | 13 |
-| zhwikisource | 857 | 12 | 10 | 162 |
-| wikidatawiki | 0 | 578 | 8 | 7 |
-| enwiki | 124 | 233 | 25 | 8 |
-| cewiki | 39 | 229 | 0 | 0 |
+| commonswiki | 1,145 | 1,446 | 92 | 20 |
+| wikidatawiki | 0 | 2,399 | 86 | 97 |
+| enwiki | 338 | 574 | 69 | 16 |
+| zhwiktionary | 369 | 0 | 0 | 59 |
+| enwiktionary | 140 | 35 | 35 | 5 |
+| frwiki | 101 | 94 | 10 | 4 |
+| dewiki | 27 | 80 | 13 | 1 |
 
-Cada wiki tiene su "huella": `wikidatawiki` es casi puro `edit`, `zhwikisource` es puro `categorize` y `new` (digitalización), `commonswiki` mezcla `categorize` y `edit`, `enwiki` se reparte entre los cuatro tipos.
-
-**Por qué importa:** muestra que cada wiki tiene un perfil de actividad distinto. No se puede aplicar la misma lógica de análisis a todas.
+**Lectura:** cada wiki tiene su "huella". `wikidatawiki` es casi puro `edit` (2,399 vs ~190 en los otros tipos juntos), porque la edición de items de datos es su core. `zhwiktionary` es solo `categorize` y `new`. `commonswiki` mezcla `categorize` y `edit` con balance.
 
 ![](../spark/output/charts/04_heatmap.png)
 
@@ -228,21 +255,21 @@ Cada wiki tiene su "huella": `wikidatawiki` es casi puro `edit`, `zhwikisource` 
 
 **Qué pregunta:** ¿Qué wikis tienen actividad más diversa entre tipos de cambio vs concentrada en un solo tipo?
 
-Calculamos la entropía de Shannon sobre la distribución de tipos de cambio dentro de cada wiki, normalizada al máximo posible. Cerca de 1 significa actividad muy repartida; cerca de 0 significa que un solo tipo domina.
+Calculamos la entropía de Shannon sobre la distribución de tipos de cambio en cada wiki, normalizada al máximo posible. Cerca de 1 = actividad muy repartida; cerca de 0 = un solo tipo domina.
 
 Top wikis por entropía:
 
 | Wiki | Total eventos | Entropía normalizada | Tipos distintos | Tipo dominante |
 |---|---|---|---|---|
-| huwiki | 11 | 0.85 | 3 | categorize (45%) |
-| itwiktionary | 48 | 0.81 | 2 | categorize (75%) |
-| zhwiki | 17 | 0.79 | 3 | categorize (53%) |
-| arwiki | 37 | 0.77 | 3 | edit (57%) |
-| dewiki | 25 | 0.76 | 4 | edit (48%) |
-| jawiki | 14 | 0.76 | 3 | edit (64%) |
-| frwiki | 26 | 0.70 | 3 | edit (65%) |
+| frwiktionary | 12 | 1.00 | 2 | categorize (50%) |
+| kawiki | 13 | 0.996 | 2 | edit (54%) |
+| idwiki | 24 | 0.97 | 4 | edit (38%) |
+| simplewiki | 11 | 0.95 | 2 | edit (64%) |
+| cswiki | 31 | 0.94 | 4 | edit (32%) |
+| rowiki | 21 | 0.93 | 3 | categorize (52%) |
+| euwiki | 18 | 0.92 | 2 | categorize (67%) |
 
-**Por qué importa:** las wikis con entropía alta tienen una comunidad que realiza distintos tipos de actividades (editar, crear, categorizar, registros). Las wikis con entropía baja están dominadas por un único tipo, lo que sugiere que su actividad es más rutinaria o automatizada.
+**Lectura:** las wikis con entropía cerca de 1 son las que tienen su actividad bien repartida entre todos los tipos. Las wikis grandes (commonswiki, enwiki) tienen entropía menor porque están dominadas por uno o dos tipos. Una entropía alta en una wiki pequeña sugiere que su comunidad realiza variedad de actividades (no solo editar).
 
 ![](../spark/output/charts/06_change_type_entropy.png)
 
@@ -250,11 +277,11 @@ Top wikis por entropía:
 
 **Qué pregunta:** ¿En qué horas tuvo cada wiki una actividad inusualmente alta?
 
-Esta consulta calcula la media y desviación estándar de eventos por hora dentro de cada wiki, y luego saca el z-score de cada hora individual. Un z-score alto significa que esa hora fue significativamente más activa que el promedio de esa wiki.
+Esta consulta saca el z-score de cada hora respecto al promedio de su wiki. Un z-score alto significa que esa hora fue significativamente más activa que el promedio.
 
-> Nota sobre la ventana actual: como solo capturamos eventos en una sola hora del día, los z-scores quedaron en 0 (no hay variación temporal). El script lo detectó automáticamente y mostró el top por volumen como respaldo. Para la próxima corrida vamos a dejar el productor corriendo varias horas para tener verdadera detección de picos.
+> **Nota:** en la corrida actual la mayoría de wikis tienen eventos en una sola hora del día (porque corremos el productor en sesiones puntuales), entonces los z-scores quedan en 0. El script lo detecta automáticamente y muestra el top por volumen como respaldo. Para detectar picos reales, conviene dejar el productor corriendo varias horas seguidas.
 
-**Por qué importa:** una vez con más historia, esta consulta podría detectar, por ejemplo, picos de edición en una wiki por algún evento noticioso, o ráfagas inusuales de bots que podrían indicar abuso.
+**Lectura:** con más historia, esta consulta detectaría por ejemplo picos de edición por eventos noticiosos o ráfagas inusuales de bots que podrían indicar abuso.
 
 ![](../spark/output/charts/07_activity_anomalies.png)
 
@@ -262,11 +289,9 @@ Esta consulta calcula la media y desviación estándar de eventos por hora dentr
 
 **Qué pregunta:** ¿En qué wikis hay más comentarios que sugieren rollbacks, deshacer cambios o vandalismo?
 
-Esta consulta usa expresiones regulares sobre el campo `comment` de cada evento, buscando palabras como `revert`, `rollback`, `undo`, `vandal`, `spam`, así como sus equivalentes en español (`deshacer`, `revertir`, `vandalismo`).
+Esta consulta usa regex sobre el campo `comment` de cada evento buscando palabras como `revert`, `rollback`, `undo`, `vandal`, `spam` y sus equivalentes en español.
 
-> Nota: en la corrida actual el CSV de `recent_changes_raw` que usó esta consulta tuvo problemas de parsing con las comillas escapadas en los comentarios, lo que dejó muchos rates en 0. La consulta es válida; en la próxima corrida usaremos un export con escape correcto para obtener cifras representativas.
-
-**Por qué importa:** las wikis con tasas altas de reversión suelen ser las que más sufren de ediciones de baja calidad o vandalismo, y son candidatas naturales para enfocar moderación.
+**Lectura:** las wikis con tasas altas de reversión suelen ser las que más sufren de ediciones de baja calidad o vandalismo, y son candidatas naturales para enfocar la moderación.
 
 ![](../spark/output/charts/09_revert_vandalism_signals.png)
 
@@ -280,12 +305,10 @@ Esta consulta usa expresiones regulares sobre el campo `comment` de cada evento,
 
 | Coverage | Eventos | Wikis distintas | % del total |
 |---|---|---|---|
-| `enriched` | ~4,100 | 34 | 62% |
-| `unmapped` | ~2,500 | 56 | 38% |
+| `enriched` | 97,419 | 39 | **84.1%** |
+| `unmapped` | 18,462 | 205 | **15.9%** |
 
-El catálogo cubre la cabeza del stream (las wikis grandes están listadas), pero queda una cola larga de 56 wikis pequeñas que aportan colectivamente el 38% del tráfico.
-
-**Por qué importa:** confirma que el enriquecimiento es útil para la mayoría del análisis, pero también identifica una oportunidad de mejora: si quisiéramos cobertura cercana al 100%, habría que mantener el catálogo de forma automatizada (sincronizándolo con la API de stats de Wikimedia).
+**Lectura:** el catálogo cubre la cabeza del stream con holgura. El 16% no mapeado son 205 wikis pequeñas que individualmente aportan muy poco. La cobertura mejoró respecto a corridas anteriores porque al acumular más datos las wikis catalogadas dominan más.
 
 ![](charts_etapa5/q6_coverage.png)
 

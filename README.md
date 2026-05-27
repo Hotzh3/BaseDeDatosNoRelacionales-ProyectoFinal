@@ -598,15 +598,15 @@ python3 scripts/visualize_results.py
 
 ### 10.3 Hallazgos principales
 
-Resultados sobre los ~67,000 eventos capturados:
+Resultados sobre los **127,268 eventos capturados al 2026-05-27** (244 wikis distintas):
 
-- El **80% del tráfico viene de menos del 5% de las wikis**. Cola larga muy pronunciada.
-- **~60% del stream son bots**, no humanos.
-- Identificamos **8 wikis con >= 90% de actividad bot** (zhwikisource, cewiki, enwikinews, urwiki, entre otras).
-- **SuperGrey-bot solo generó cerca del 20% del stream entero** en la ventana medida.
-- **Russia, Hungría, Italia, Rumania y Vietnam** son los países con más actividad humana identificable (vía mapa por país).
-- **Wikimedia Commons (imágenes)** por sí sola genera más eventos que las 29 Wikipedias juntas.
-- **El catálogo estático cubre ~62% del tráfico**. El 38% restante son wikis de cola larga sin catalogar.
+- El **80% del tráfico viene de solo 10 wikis** (4% del total). Cola larga extremadamente pronunciada.
+- **~41% del stream son bots** (52,476 eventos). El resto humano.
+- Identificamos **11 wikis con ≥ 90% de actividad bot** (cewiki, itwiktionary, urwiki, enwikinews, zhwikisource, entre otras).
+- **SchlurcherBot lidera** con 8,328 eventos cross-wiki; el humano más activo es **PantheraLeo1359531** con 7,826 eventos.
+- **Russia, Italia, Hungría, Polonia y Rumania** son los países con más actividad humana identificable.
+- **Wikimedia Commons solo genera 44,951 eventos** — más que las 31 Wikipedias juntas (~32,000).
+- **El catálogo estático cubre el 84% del tráfico**; el 16% restante son 205 wikis pequeñas de cola larga.
 
 Interpretación completa, gráficas y discusión de cada hallazgo: [docs/etapa5_hallazgos.md](docs/etapa5_hallazgos.md).
 
