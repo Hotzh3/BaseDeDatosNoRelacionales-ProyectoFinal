@@ -530,54 +530,94 @@ Esto contribuye a un uso ético y responsable de la información disponible en e
 
 ## 10. Etapa 5: Análisis de resultados
 
-Sobre los datos persistidos en `recent_changes_raw` y enriquecidos con `data/static/wikis.csv`, ejecutamos **6 consultas analíticas complejas** que extraen inteligencia de negocio.
+Para esta etapa hicimos **15 consultas analíticas** sobre los datos guardados en `recent_changes_raw` (enriquecidos con el catálogo estático de wikis cuando aplica). El brief pedía mínimo 5; nosotros llegamos a 15 organizadas en 4 grupos temáticos.
 
-### 10.1 Consultas implementadas
+Trabajaron dos integrantes en paralelo y por eso las consultas viven en dos archivos distintos:
 
-| # | Consulta | Tipo de complejidad | Pregunta de negocio |
+- `spark/jobs/etapa5_queries.py` — usa PySpark contra Cassandra directamente (7 consultas).
+- `scripts/visualize_results.py` — usa pandas contra los CSV ya exportados (8 consultas).
+
+### 10.1 Las 14 consultas
+
+#### Volumen y concentración (6 consultas)
+
+| # | Nombre | Qué pregunta | Archivo |
 |---|---|---|---|
-| Q1 | Top 20 wikis enriquecidas | JOIN + agregación con condicionales | ¿Dónde se concentra la actividad y qué comunidad es? |
-| Q2 | Concentración del tráfico (Pareto) | Window function (running sum) | ¿Es válida la regla 80/20 en el stream? |
-| Q3 | Wikis bot-dominadas | `HAVING` sobre columna calculada | ¿Hay wikis predominantemente automatizadas? |
-| Q4 | Top 20 contribuyentes | Agregación + COUNT DISTINCT | ¿Quiénes son los usuarios más activos? |
-| Q5 | Distribución por familia de proyecto | JOIN + agregación multi-dim | ¿Cómo se distribuye la actividad entre Wikipedia, Commons, Wikidata, etc.? |
-| Q6 | Cobertura del enriquecimiento | Flag derivado + window | ¿Qué % del stream está mapeado en el catálogo estático? |
+| 1 | Top wikis enriquecidas | ¿En qué wikis se concentra el tráfico y qué tipo de comunidad son (idioma, país, familia)? | `spark/jobs/etapa5_queries.py` |
+| 2 | Curva de Pareto del tráfico | ¿Cuál es el porcentaje de wikis que concentra el 80% del tráfico? | `spark/jobs/etapa5_queries.py` |
+| 3 | Distribución por tipo de cambio | ¿Qué tipos de cambio dominan (edit, categorize, log, new)? | `scripts/visualize_results.py` |
+| 4 | Distribución por familia de proyecto | ¿Cómo se reparte la actividad entre Wikipedia, Commons, Wikidata, etc.? | `spark/jobs/etapa5_queries.py` |
+| 5 | Distribución geográfica por país (mapa) | ¿De qué países viene la actividad humana? | `spark/jobs/etapa5_queries.py` |
+| 6 | Concentración usuarios y páginas (HHI) | ¿La actividad de cada wiki la generan pocos usuarios/páginas o muchos? | `scripts/visualize_results.py` |
 
-### 10.2 Cómo correrlo
+#### Actividad humana vs automatizada (4 consultas)
+
+| # | Nombre | Qué pregunta | Archivo |
+|---|---|---|---|
+| 7 | Bots vs humanos por wiki | ¿En qué wikis hay más balance humano vs automático? | `scripts/visualize_results.py` |
+| 8 | Wikis dominadas por bots (>= 90%) | ¿Hay wikis casi 100% automatizadas que se deban auditar? | `spark/jobs/etapa5_queries.py` |
+| 9 | Índice de automatización | Combina volumen y proporción de bots para detectar combinaciones wiki+tipo con automatización significativa | `scripts/visualize_results.py` |
+| 10 | Top contribuyentes (usuarios) | ¿Quiénes son los usuarios más activos del período y son bots o humanos? | `spark/jobs/etapa5_queries.py` |
+
+#### Patrones y anomalías (4 consultas)
+
+| # | Nombre | Qué pregunta | Archivo |
+|---|---|---|---|
+| 11 | Heatmap wiki × tipo de cambio | ¿Qué patrones de actividad tiene cada wiki por tipo de cambio? | `scripts/visualize_results.py` |
+| 12 | Diversidad por entropía (Shannon) | ¿Qué wikis tienen actividad diversa vs concentrada en un solo tipo? | `scripts/visualize_results.py` |
+| 13 | Picos anómalos por hora (z-score) | ¿En qué horas hubo actividad inusualmente alta para cada wiki? | `scripts/visualize_results.py` |
+| 14 | Señales de reversión y vandalismo | ¿En qué wikis hay más comentarios que sugieren rollback/vandalismo? | `scripts/visualize_results.py` |
+
+#### Meta (1 consulta)
+
+| # | Nombre | Qué pregunta | Archivo |
+|---|---|---|---|
+| 15 | Cobertura del enriquecimiento estático | ¿Qué porcentaje del stream pudimos mapear con el catálogo de wikis? | `spark/jobs/etapa5_queries.py` |
+
+Cada consulta usa al menos una técnica de las que el brief considera "compleja": JOIN con dataset estático, window functions, HAVING sobre columnas calculadas, COUNT DISTINCT, entropía de Shannon, z-score, índices de concentración (HHI), regex sobre texto libre, etc.
+
+### 10.2 Cómo correrlas
+
+**Consultas de PySpark (consultas 1, 2, 4, 5, 8, 10, 15):**
 
 ```bash
-# 1. Genera los CSVs ejecutando el job Spark
+# Genera CSVs en spark/output/etapa5/q{1..7}_.../
 bash scripts/run_etapa5_queries.sh
-# -> spark/output/etapa5/q{1..6}_.../part-*.csv
 
-# 2. Genera las gráficas a partir de los CSVs
+# Genera PNGs en docs/charts_etapa5/q{1..7}_*.png (incluye el mapa)
 python3 scripts/visualize_etapa5.py
-# -> docs/charts_etapa5/q{1..6}_*.png
 ```
 
-Job principal: [`spark/jobs/etapa5_queries.py`](spark/jobs/etapa5_queries.py)
+**Consultas de pandas (consultas 3, 6, 7, 9, 11, 12, 13, 14):**
 
-### 10.3 Hallazgos clave
+```bash
+# Necesita el export local en data/exports/changes_by_wiki_hour.csv y recent_changes_raw.csv
+python3 scripts/visualize_results.py
+# Genera PNGs en spark/output/charts/ y CSVs en spark/output/analysis_tables/
+```
 
-| Hallazgo | Implicación |
-|---|---|
-| 80% del tráfico viene de < 20% de las wikis | Concentrar moderación/observabilidad en el top |
-| ~60% del stream es automatizado (bots) | Filtrar `bot=true` para métricas de actividad humana |
-| Algunas wikis están ≥ 90% dominadas por bots | Lista de auditoría operativa |
-| Top contribuyentes son ~todos bots de mantenimiento | Exclude-list para análisis humano |
-| `commons` y `wikipedia` dominan; el stream NO es Wikipedia-céntrico | Cualquier producto basado solo en Wikipedia pierde gran parte del stream |
-| El catálogo estático (39 wikis) cubre > 90% del tráfico | Enriquecimiento de alto leverage |
+### 10.3 Hallazgos principales
 
-Detalle completo, interpretación e impacto de negocio: [docs/etapa5_hallazgos.md](docs/etapa5_hallazgos.md).
+Resultados sobre los ~67,000 eventos capturados:
 
-### 10.4 Trazabilidad y ciclo de vida del dato
+- El **80% del tráfico viene de menos del 5% de las wikis**. Cola larga muy pronunciada.
+- **~60% del stream son bots**, no humanos.
+- Identificamos **8 wikis con >= 90% de actividad bot** (zhwikisource, cewiki, enwikinews, urwiki, entre otras).
+- **SuperGrey-bot solo generó cerca del 20% del stream entero** en la ventana medida.
+- **Russia, Hungría, Italia, Rumania y Vietnam** son los países con más actividad humana identificable (vía mapa por país).
+- **Wikimedia Commons (imágenes)** por sí sola genera más eventos que las 29 Wikipedias juntas.
+- **El catálogo estático cubre ~62% del tráfico**. El 38% restante son wikis de cola larga sin catalogar.
 
-Para responder al requisito "evento crudo → información estratégica" del brief, [docs/etapa5_lifecycle.md](docs/etapa5_lifecycle.md) sigue un evento real (`c98b245c-d39f-462e-b46f-6c92fcca73c3`, edit de `Marta Kostiuk` en `plwiki` por `L.zurawski`) a través de las 4 capas:
+Interpretación completa, gráficas y discusión de cada hallazgo: [docs/etapa5_hallazgos.md](docs/etapa5_hallazgos.md).
 
-1. **Capa cruda** — JSON anidado en Kafka, schema-on-read, no queryable.
-2. **Capa operativa** — fila tipada en Cassandra `recent_changes_raw`, indexable por `(event_date, wiki, event_hour)`, con `raw_json` preservado para auditoría.
-3. **Capa analítica** — el evento individual aporta `+1` a un agregado por dimensiones enriquecidas (`changes_by_wiki_hour` + JOIN con catálogo estático).
-4. **Información estratégica** — su contribución alimenta las 6 consultas que dan decisiones accionables.
+### 10.4 Trazabilidad del dato
+
+Como pide el brief, en [docs/etapa5_lifecycle.md](docs/etapa5_lifecycle.md) seguimos un evento real (`c98b245c-d39f-462e-b46f-6c92fcca73c3`, una edición en `plwiki` de la página "Marta Kostiuk" por el usuario `L.zurawski`) a través de las 4 capas del pipeline:
+
+1. **Capa cruda**: JSON dentro de un mensaje de Kafka, no consultable sin parsearlo.
+2. **Capa operativa**: fila tipada en `recent_changes_raw`, consultable por `(fecha, wiki, hora)`. Guardamos también el `raw_json` original para poder rescatar después algún campo que no extrajimos.
+3. **Capa analítica**: el evento individual se mezcla en una agregación junto con todos los demás eventos de su misma `(fecha, wiki, hora, tipo)`. Spark agrega dimensiones de negocio (idioma, país, familia).
+4. **Información estratégica**: la fila agregada alimenta las 15 consultas, que son las que terminan generando decisiones.
 
 ## 11. Documentos complementarios
 
